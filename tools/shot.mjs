@@ -1,0 +1,19 @@
+// Tek sayfada çok görüntü: #js= içinde await shot('ad'), await ac('f16'), await settle()
+// Görsel doğrulama: node tools/shot.mjs <çıktıKlasörü> <ad>="<sorgu>" ... ; isteğe bağlı #js=<ifade> sayfada çalıştırılır
+import puppeteer from 'puppeteer-core';
+import fs from 'node:fs';
+import path from 'node:path';
+const [out, ...jobs] = process.argv.slice(2); fs.mkdirSync(out, { recursive: true });
+const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find((p) => fs.existsSync(p));
+const launch = () => puppeteer.launch({ executablePath: exe, headless: true, args: [...(process.env.FAST ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []), '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--autoplay-policy=no-user-gesture-required'], defaultViewport: { width: +(process.env.W ?? 1280), height: +(process.env.H ?? 720) } });
+const run = async (b, j) => {
+  let bad = false;
+  const i = j.indexOf('='), name = j.slice(0, i); let [q, js] = j.slice(i + 1).split('#js='); const p = await b.newPage(), log = []; p.on('console', (m) => { if (['error', 'warn'].includes(m.type())) log.push(m.text().slice(0, 700)); }); p.on('response', (r) => { if (r.url().includes('localhost') && r.status() >= 400) { bad = true; log.push(r.status() + ' ' + r.url()); } }); p.on('pageerror', (e) => log.push('PAGEERROR ' + String(e.stack ?? e).slice(0, 500)));
+  await p.exposeFunction('shot', (n) => p.screenshot({ path: path.join(out, n + '.png') }).then(() => true)); await p.evaluateOnNewDocument(() => localStorage.setItem('plane.help', '1')); await p.goto(`http://localhost:${process.env.PORT ?? 5173}/?${q}`); const t0 = Date.now();
+  const wait = async (ms) => { const t = Date.now(); while (Date.now() - t < ms && !bad) { const s = await p.evaluate(() => { const a = window.app; return a?.ready && a.vis && a.terrain.progress > 0.985 && a.terrain.stats.inflight < 2; }).catch(() => false); if (s) return true; if (Date.now() - t0 > 7000 && !(await p.evaluate(() => !!window.app).catch(() => false))) return false; await new Promise((r) => setTimeout(r, 250)); } return false; };
+  const ok = await wait(+(process.env.WAIT ?? 25000)); let res; if (js) { res = await p.evaluate(`(async()=>{const app=window.app,sleep=(t)=>new Promise(r=>setTimeout(r,t)),ac=async(id,o={})=>{app.cfg.ac=id;Object.assign(app.cfg,o);await app.change('ac');await sleep(350);},settle=async(ms=7000)=>{const t=Date.now();while(Date.now()-t<ms){await sleep(200);if(app.terrain.progress>.98&&app.terrain.stats.inflight<3)return;}};${js}})()`).catch((e) => 'JS HATA ' + e.message); await wait(12000); } await new Promise((r) => setTimeout(r, 900));
+  const info = await p.evaluate(() => { const a = window.app; return a ? { fps: Math.round(a.fps), tiles: a.terrain.stats.tiles, prog: +a.terrain.progress.toFixed(2), calls: a.renderer.info.render.calls, tris: a.renderer.info.render.triangles, exp: +a.pipe.exposure.toFixed(3), bld: a.bld.count, w: a.renderer.domElement.width } : null; });
+  await p.screenshot({ path: path.join(out, name + '.png') }); console.log(name, ok ? 'hazır' : 'ZAMAN AŞIMI', ((Date.now() - t0) / 1000).toFixed(1) + 's', JSON.stringify(info), res !== undefined ? JSON.stringify(res) : ''); [...new Set(log)].slice(0, 6).forEach((l) => console.log('   !', l)); await p.close();
+};
+// En çok 2 sayfa aynı anda: GPU'yu boğmadan süreyi yarıya indirir
+const q = [...jobs], worker = async () => { const b = await launch(); /* ayrı tarayıcı: arka plan sekmesi yavaşlatması olmasın */ while (q.length) { const j = q.shift(); await run(b, j).catch((e) => console.log(j.split('=')[0], 'HATA', e.message)); } await b.close(); }; await Promise.all(Array.from({ length: +(process.env.PAR ?? 2) }, worker));

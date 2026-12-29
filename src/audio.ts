@@ -1,0 +1,29 @@
+// Sentezlenmiş ses: motor, rüzgâr, lastik, uyarılar; irtifa anonsları konuşma senteziyle.
+import type { FlightSim } from './physics/sim';
+import { clamp, lerp } from './core/util';
+
+export class Audio {
+  private c: AudioContext | null = null; private master!: GainNode; private n: Record<string, { g: GainNode; f?: BiquadFilterNode }> = {}; private osc: OscillatorNode[] = []; private oscG: GainNode[] = []; private shaker!: GainNode; private tone!: GainNode; muted = false; private called = new Set<number>(); private lastCall = 0; private lastRa = 0; private noiseBuf!: AudioBuffer;
+  start() {
+    if (this.c) { void this.c.resume(); return; } const c = this.c = new AudioContext(); this.master = c.createGain(); this.master.gain.value = 0; const lim = c.createDynamicsCompressor(); this.master.connect(lim).connect(c.destination);
+    const len = c.sampleRate * 3, b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0); let br = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; br = (br + 0.03 * w) / 1.03; d[i] = br * 2.6 + w * 0.18; } this.noiseBuf = b;
+    const noise = (k: string, type: BiquadFilterType, f: number, q: number) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.loopStart = Math.random(); const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(this.master); s.start(0, Math.random() * 2); this.n[k] = { g, f: fl }; };
+    noise('core', 'lowpass', 400, 0.4); noise('hiss', 'bandpass', 2200, 0.6); noise('ab', 'lowpass', 160, 0.8); noise('wind', 'bandpass', 700, 0.4); noise('roll', 'lowpass', 120, 1); noise('rev', 'bandpass', 420, 0.7);
+    for (const type of ['sawtooth', 'triangle', 'sine'] as OscillatorType[]) { const o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 5200; o.type = type; g.gain.value = 0; o.connect(f).connect(g).connect(this.master); o.start(); this.osc.push(o); this.oscG.push(g); }
+    const mk = (f: number, type: OscillatorType) => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = f; g.gain.value = 0; o.connect(g).connect(this.master); o.start(); return g; }; this.shaker = mk(23, 'square'); this.tone = mk(950, 'sine');
+  }
+  silence() { if (this.c) this.master.gain.setTargetAtTime(0, this.c.currentTime, 0.1); }
+  update(s: FlightSim, inside: boolean, camDist: number) {
+    const c = this.c; if (!c) return; const t = c.currentTime, set = (g: AudioParam, v: number, k = 0.06) => g.setTargetAtTime(v, t, k), fighter = s.def.kind === 'fighter', e = s.engines[0], n = clamp((e.n1 - 15) / 85, 0, 1), att = inside ? 0.55 : clamp(60 / (camDist + 30), 0.05, 1.1); set(this.master.gain, this.muted ? 0 : 0.6);
+    set(this.n.core.g.gain, (0.12 + n * n * 0.9) * att * (e.running ? 1 : 0.05)); set(this.n.core.f!.frequency, (inside ? 240 : 420) + n * (inside ? 500 : 1500)); set(this.n.hiss.g.gain, (0.015 + n * 0.1) * att * (inside ? 0.35 : 1)); set(this.n.ab.g.gain, e.ab * 1.9 * att); set(this.n.rev.g.gain, e.reverser * n * 0.9 * att);
+    const f0 = fighter ? lerp(700, 2900, n) : lerp(260, 1450, n); this.osc.forEach((o, i) => set(o.frequency, f0 * [0.5, 1, 1.52][i], 0.1)); this.oscG.forEach((g, i) => set(g.gain, [0.004, 0.022, 0.012][i] * (0.35 + n) * att * (e.running ? 1 : 0)));
+    set(this.n.wind.g.gain, clamp(s.qbar / 24000, 0, 1.4) * (inside ? 0.5 : 0.22) * (1 + s.speedbrake * 0.5 + (s.gearPos + s.flapPos) * 0.35)); set(this.n.wind.f!.frequency, 420 + s.V * 3); set(this.n.roll.g.gain, s.wow ? clamp(s.gs / 60, 0, 1) * (s.onPaved ? 0.5 : 1.3) * (inside ? 1 : 0.4) : 0);
+    const stall = s.V > 25 && !s.wow && (s.def.aero.stallSigma ? s.ias < s.stallKias() * 1.06 && s.nz < 1.6 : false); set(this.shaker.gain, stall ? 0.22 : 0, 0.02); set(this.tone.gain, fighter && !s.wow && s.gearPos > 0.5 && s.alpha > 0.27 ? 0.05 : 0, 0.02);
+    if (!fighter && !s.crashed) this.callouts(s);
+  }
+  private callouts(s: FlightSim) { const ra = s.radioAlt / 0.3048, now = performance.now(); if (ra > 2600) this.called.clear(); if (s.vs < -0.4 && !s.wow && this.lastRa - ra < 200) for (const h of [2500, 1000, 500, 400, 300, 200, 100, 50, 40, 30, 20, 10]) if (ra <= h && this.lastRa > h && !this.called.has(h)) { this.called.add(h); this.say(h === 20 && s.def.id === 'a320' ? 'twenty. retard' : String(h)); } if (s.vs > 3) this.called.clear(); this.lastRa = ra;
+    if (now - this.lastCall > 2600 && !s.wow && s.time > 3) { const v = s.vsFpm; let m = ''; if (ra < 2450 && v < -1500 - ra * 1.6) m = ra < 900 ? 'pull up' : 'sink rate'; else if (ra < 500 && ra > 60 && s.gearPos < 0.9 && s.ias < 190 && v < 0) m = 'too low, gear'; else if (Math.abs(s.phi) > 0.82) m = 'bank angle'; if (m) { this.lastCall = now; this.say(m, true); } } }
+  private say(t: string, urgent = false) { if (this.muted || !('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = 1.25; u.pitch = 0.7; u.volume = 0.9; if (urgent) speechSynthesis.cancel(); speechSynthesis.speak(u); }
+  burst(freq: number, dur: number, gain: number) { const c = this.c; if (!c || this.muted) return; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noiseBuf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.4; g.gain.setValueAtTime(gain, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur); s.connect(f).connect(g).connect(this.master); s.start(0, Math.random() * 2, dur); }
+  touchdown(v: number) { this.burst(1100, 0.35, 0.5); this.burst(90, 0.4, clamp(0.4 + v * 0.5, 0.4, 2.5)); } click() { this.burst(1800, 0.05, 0.35); } gear() { this.burst(140, 1.6, 0.9); this.burst(320, 0.9, 0.3); } crash() { this.burst(70, 3, 4); this.burst(600, 1.4, 1.6); }
+}

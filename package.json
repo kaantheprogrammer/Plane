@@ -1,0 +1,38 @@
+{
+  "name": "gercekci-ucak-simulatoru",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "assets": "node tools/fetch-assets.mjs && node tools/build-aircraft.mjs && node tools/build-fdm.mjs && node tools/build-airports.mjs"
+  },
+  "dependencies": {
+    "@fontsource/overpass": "^6.0.1",
+    "@fontsource/overpass-mono": "^6.0.1",
+    "@mapbox/vector-tile": "^3.0.0",
+    "earcut": "^3.3.0",
+    "pbf": "^5.2.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/earcut": "^3.0.0",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "fast-xml-parser": "^5.12.2",
+    "meshoptimizer": "^1.3.0",
+    "puppeteer-core": "^26.3.0",
+    "sharp": "^0.35.6",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
